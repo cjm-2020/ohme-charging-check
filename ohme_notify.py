@@ -32,7 +32,7 @@ FAILURE_ALERT_AFTER_MINUTES = 30
 FAILURE_ALERT_AFTER_POLLS = FAILURE_ALERT_AFTER_MINUTES * 60 // POLL_INTERVAL_SECONDS
 
 logging.basicConfig(
-    level=logging.INFO,
+    level=logging.WARNING,
     format="%(asctime)s %(levelname)s %(message)s",
 )
 logger = logging.getLogger(__name__)
@@ -53,47 +53,39 @@ def is_charging(client: OhmeApiClient) -> bool:
 
 
 async def notify(session: aiohttp.ClientSession, topic: str, message: str) -> None:
-    logger.info("Sending ntfy notification")
     async with session.post(
         f"https://ntfy.sh/{topic}",
         data=message.encode("utf-8"),
         headers={"Title": "Ohme charger"},
     ) as resp:
         resp.raise_for_status()
-        logger.info("ntfy notification accepted (HTTP %s)", resp.status)
 
 
-async def check_charger(http: aiohttp.ClientSession) -> tuple[bool, str]:
+async def check_charger(http: aiohttp.ClientSession) -> bool:
     client = OhmeApiClient(
         os.environ["OHME_EMAIL"],
         os.environ["OHME_PASSWORD"],
         http,
     )
-    logger.debug("Authenticating with Ohme")
     await client.async_login()
-    logger.debug("Fetching charger details")
     await client.async_update_device_info()
-    logger.debug("Fetching current charge session")
     await client.async_get_charge_session()
-    return is_charging(client), client.status.value
+    return is_charging(client)
 
 
 async def handle_state(http: aiohttp.ClientSession, topic: str, charging: bool) -> None:
     before = read_previous_state()
 
     if before is None:
-        logger.info("First run; recording charging=%s without notification", charging)
+        pass  # first run: record state without notifying
     elif charging and not before:
-        logger.info("Charging started")
         await notify(http, topic, "Charging has started.")
     elif before and not charging:
-        logger.info("Charging finished")
         await notify(http, topic, "Charging has finished.")
 
     # Save state only after any notification has gone out, so a failed push
     # is retried on the next poll instead of being lost.
     write_state(charging)
-    logger.info("Saved charging state: %s", charging)
 
 
 async def run_loop(topic: str) -> None:
@@ -105,8 +97,7 @@ async def run_loop(topic: str) -> None:
     async with aiohttp.ClientSession() as http:
         while time.monotonic() < deadline:
             try:
-                charging, status = await check_charger(http)
-                logger.info("Current charger status: %s", status)
+                charging = await check_charger(http)
                 failures = 0
                 warned = False
                 await handle_state(http, topic, charging)
@@ -128,7 +119,6 @@ async def run_loop(topic: str) -> None:
 
 
 async def main() -> None:
-    logger.info("Starting Ohme charger check loop")
     await run_loop(os.environ["NTFY_TOPIC"])
 
 
