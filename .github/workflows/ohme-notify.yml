@@ -2,10 +2,13 @@ name: Ohme charge notifications
 
 on:
   schedule:
-    # GitHub runs scheduled jobs at least 5 minutes apart and often later.
-    - cron: "*/5 * * * *"
+    # One run an hour at an off-peak minute. Each run loops for ~55 minutes,
+    # polling the charger every 3 minutes.
+    - cron: "17 * * * *"
   workflow_dispatch:
 
+# Only one loop at a time. A scheduled run that starts while the previous one
+# is still going is queued and begins when it finishes, so there's no gap.
 concurrency:
   group: ohme-notify
   cancel-in-progress: false
@@ -13,7 +16,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 58
     steps:
       - uses: actions/checkout@v4
 
@@ -32,9 +35,10 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Check charger and notify
+      - name: Poll charger for 55 minutes
         env:
           OHME_EMAIL: ${{ secrets.OHME_EMAIL }}
           OHME_PASSWORD: ${{ secrets.OHME_PASSWORD }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          RUN_MINUTES: "55"
         run: python ohme_notify.py
