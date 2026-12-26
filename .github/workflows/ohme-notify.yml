@@ -1,4 +1,6 @@
 name: Ohme charge notifications
+permissions:
+  contents: read
 
 on:
   schedule:
